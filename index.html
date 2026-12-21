@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#063477">
 <title>Pop Box • Arcade</title>
-<meta name="game-build" content="shot-sync-20261221">
+<meta name="game-build" content="arcade-audio-restored-20261221">
 <link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -411,7 +411,7 @@ const rack=[],mounts=Array.from({length:slotCount},(_,i)=>$('slot'+i));
 let loaded=0,activeAge=0,selection=-1,drag=null,sequence=0;
 let chestLeft=0,chestStart=0,chestPulse=0,kept=0,lastDrop=-10;
 let combo=0,best=0,lastPop=0,wave=0,powerReady=false,armed=false,arcFX=[],assists=0;
-let nextFlash=0,lastProgress=-1,uiAt=0;
+let nextFlash=0,nextSound=0,lastProgress=-1,uiAt=0;
 let volley=0,starNext=0,rocket=null;
 function material(p,n){
  const k=p.k;
@@ -863,7 +863,7 @@ function deploy(j,i){
  const gun={i,k,ammo,capacity:ammo,inflight:0,period,next:time+.18,kickAt:-5,since:time,wait:false,focus:null,repaintAt:time,hold:0};
  slots[i]=gun;mountGun(gun);pairUp(gun);kept+=2;loaded++;
  rack[j]={ready:time+.32,k:null};buttons[j].disabled=true;buttons[j].className='pack pending';
- highlight(-1);haptic(12);note(320,640,.095,.11);note(620,920,.09,.05,.04);
+ highlight(-1);haptic(12);note(215,840,.135,.18);note(620,1140,.12,.08,.05);
  if(loaded===1)announce(t('BAŞLA!','GO!'));hintUI();return true
 }
 function progress(){
@@ -915,7 +915,7 @@ function begin(n,intro=false){
  if(n===0)score=0;
  activeAge=loaded=sequence=combo=best=wave=kept=chestPulse=chestLeft=volley=assists=0;chestStart=1;
  powerReady=n>0;armed=false;rocket=null;uiAt=starNext=0;lastDrop=lastPop=-10;
- nextPair=nextFlash=time;beatAt=time;beat=0;lastProgress=selection=-1;sceneAt=time;shake=flash=0;spin=cfg[n].angle;spinRate=1;stuckAt=null;gloryUntil=starAt=0;mark=null;frameAt=hitStamp=-1;
+ nextPair=nextFlash=nextSound=time;beatAt=time;beat=0;lastProgress=selection=-1;sceneAt=time;shake=flash=0;spin=cfg[n].angle;spinRate=1;stuckAt=null;gloryUntil=starAt=0;mark=null;frameAt=hitStamp=-1;
  for(const key of Object.keys(common))delete common[key];
  model=makeModel(n);model.initial=model.cells.length;prepareTurn(model);
  slots=Array(5).fill(null);rack.length=0;mounts.forEach((_,i)=>clearSlot(i));makeButtons();resize();
@@ -933,10 +933,7 @@ function initAudio(){
  if(muted)return;
  try{
   if(!audio){
-   audio=new (window.AudioContext||window.webkitAudioContext)({latencyHint:"interactive"});output=audio.createGain();output.gain.value=.68;initSynth();
-   const limiter=audio.createDynamicsCompressor();
-   limiter.threshold.value=-15;limiter.knee.value=18;limiter.ratio.value=5;limiter.attack.value=.003;limiter.release.value=.10;
-   output.connect(limiter);limiter.connect(audio.destination)
+   audio=new (window.AudioContext||window.webkitAudioContext)();output=audio.createGain();output.gain.value=.34;initSynth();output.connect(audio.destination)
   }
   if(audio.state==='suspended')audio.resume().catch(()=>{});
  }catch{}
@@ -955,7 +952,7 @@ function chord(type){
 }
 $('sound').setAttribute('aria-label',t('Oyun sesi','Sound'));
 $('sound').onclick=()=>{
- muted=!muted;if(output)output.gain.setTargetAtTime(muted?0:.68,audio.currentTime,.015);
+ muted=!muted;if(output)output.gain.value=muted?0:.34;
  $('sound').setAttribute('aria-pressed',String(!muted));$('wave').setAttribute('d',muted?'M20 11L27 19M27 11L20 19':'M20 10Q25 15 20 20M24 6Q32 15 24 24');
  if(!muted){initAudio();note(620,920,.16)}
 };
@@ -1007,7 +1004,7 @@ function fire(gun){
  if(!p){if(!gun.inflight)setWait(gun,true);gun.next=time+.054;return}
  setWait(gun,false);
  const special=armed&&!chest?level:0;
- if(special){armed=false;hintUI();note(180,900,.35,.17,0,'triangle');note(440,1760,.36,.095,.045)}
+ if(special){armed=false;hintUI();note(170,830,.42,.22)}
  const cost=chest?Math.min(gun.ammo,gun.bundle):1;
  if(chest&&gun.inflight)return;
  const s={k:gun.k,gun,p,at:time,bonus:!chest&&mark===p&&time>starNext,isChest:chest,
@@ -1015,12 +1012,11 @@ function fire(gun){
  if(!chest)p.busy=true;
  if(special){rocket=s;spinRate=.23}
  gun.inflight++;gun.focus=p;shots.push(s);
- // Each emitted tracer owns its sound. Never throttle it with the cosmetic recoil.
- shotSound(gun.i,special,chest);
  gun.next=Math.max(time-.032,gun.next)+(chest?gun.burstRate:gun.period);
  if(time-gun.kickAt>.215||special){
   gun.kickAt=time;
   if(!lowMotion&&gun.b.animate)gun.b.animate([{transform:'translateY(0)'},{transform:'translateY(5%) scaleY(.94)'},{transform:'none'}],{duration:162});
+  if(time>nextSound){note(219+gun.i*20,53,.082,.077,0,'triangle');nextSound=time+.085}
  }
 }
 function flashChain(){
@@ -1051,7 +1047,7 @@ function boom(x,y,power=1,color='#fff28d'){
  shake=lowMotion?0:Math.max(shake,3.5*power);
  flash=lowMotion?0:Math.max(flash,.085*power);
  rings.push({x,y,at:time,power,color});
- if(power<1.5)note(210,95,.13,.11*power,0,'triangle')
+ note(158,31,.25,.21*power,0,'triangle')
 }
 function debris(x,y,n,colors,loot=false){
  for(let i=0;i<(lowMotion?n*.28:n);i++){
@@ -1105,7 +1101,7 @@ function blast(s,x,y){
   debris(u,v,i?22:65,s.special===2?'wCBP':'Ywoh'+q.k+q.k);boom(u,v,lowMotion?.3:1.65,s.special===2?'#9eeaff':'#ffd36a')
  }
  announce(s.special===1?t('GÜM!','BOOM!'):t('ŞİMŞEK!','ZAP!'),'#ffee8b',true);
- crash(.94);haptic(45)
+ crash(.82);haptic(45)
 }
 function erode(s){
  let {p}=s;const m=model;
@@ -1149,14 +1145,14 @@ function resolve(s){
   if(time>=nextFlash&&!p.live){nextFlash=time+.54;boom(x,y,.46,shade(ink[s.k],.56));debris(x,y,5,s.k+'w')}
   if(!p.live||s.special)debris(x,y,s.fever?5:3,s.fever?'RMGYP':s.k+s.k+'w');
   else if(step%3===1)debris(x,y,1,s.k);
-  if(time-hitStamp>.115){
-   hitStamp=time;impactSound(p.live,step);
+  if(time-hitStamp>.079){
+   hitStamp=time;note(430+(step%7)*42,290,.075,.078,0,'triangle');snap(.047)
   }
  }else{
   chestLeft-=s.cost;chestPulse=1;
   const phase=1-chestLeft/chestStart;
-  if(volley++%3===0){debris(x,y,5,'Ywh');note(375+phase*700,850+phase*520,.14,.17);snap(.11,.075,1900)}
-  if(Math.floor(phase*5)>wave){wave=Math.floor(phase*5);boom(x,y,.85);haptic(14);sealSound(phase)}
+  if(volley++%3===0){debris(x,y,5,'Ywh');note(355+phase*617,1110+phase*230,.16,.101);snap(.09)}
+  if(Math.floor(phase*5)>wave){wave=Math.floor(phase*5);boom(x,y,.85);haptic(14);crash(.2)}
  }
  rings.push({x,y,at:time,power:s.isChest?.34:.16,color:shade(ink[s.k],.55)});
  if(!gun.ammo&&!gun.inflight){if(!s.isChest){debris(s.origin[0],s.origin[1],6,s.k+"w");note(592,312,.125,.1)}clearSlot(gun.i);lastDrop=time;hintUI()}
@@ -1165,7 +1161,7 @@ function resolve(s){
   cancelDrag();stopTurning();selection=-1;state='reveal';sceneAt=time;fever=false;mark=null;armed=false;
   buttons.forEach(b=>b.disabled=true);$('chain').hidden=true;hintUI();boom(200,model.y,1.25);chord(1);return
  }
- if(s.isChest&&!chestLeft){state='opening';sceneAt=time;chargeSound();haptic(25)}
+ if(s.isChest&&!chestLeft){state='opening';sceneAt=time;chord(2);haptic(25)}
 }
 function showChest(){
  if(model.liveCount!==0||model.remaining!==0||shots.length)return;
@@ -1236,7 +1232,7 @@ function drawLock(c,m){
 }
 function win(){
  state='win';shots=[];slots.forEach((_,i)=>clearSlot(i));wonAt=time;score+=cfg[level].bonus;fever=false;
- stateUI();boom(200,H*.44,2.2);crash(.95);haptic(45);chord(2);
+ stateUI();boom(200,H*.44,2.2);crash(.88);haptic(45);chord(2);
  arcFX.push({x:200,y:H*.44,at:time,life:1.12,kind:'shock',storm:level===1,seed:1.5,reward:true});
  if(!lowMotion){
   for(const [id,delay] of [['winTitle',100],['prize',450],['cta',650]]){
@@ -1483,34 +1479,16 @@ if(!window.CSS?.supports('height: 100dvh')){
  const fit=()=>document.documentElement.style.setProperty('--vh',window.innerHeight+'px');
  if(window.innerHeight)fit();window.addEventListener('resize',fit)
 }
-let fizz,shotBank=[],beatAt=0,beat=0;
+let fizz,beatAt=0,beat=0;
 function reloadSound(j){
- snap(.09,.041,2300);
- note(510+j*17,310,.065,.14,0,'triangle');
- note(760+j*35,1120+j*35,.09,.11,.035,'sine')
+ snap(.108,.048,4200);
+ note(415+j*17,275,.05,.123,0,'triangle');
+ note(945+j*52,1210+j*52,.09,.135,.049,'sine')
 }
 function initSynth(){
  fizz=audio.createBuffer(1,Math.floor(audio.sampleRate*.62),audio.sampleRate);
  const data=fizz.getChannelData(0);
- for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
- // Pre-render ten short, soft arcade shots to avoid dozens of live synth nodes
- // when all five cannons shoot at their native cadence.
- shotBank=Array.from({length:2},(_,chest)=>Array.from({length:5},(_,slot)=>{
-  const rate=audio.sampleRate,dur=.047,buf=audio.createBuffer(1,Math.ceil(rate*dur),rate),out=buf.getChannelData(0);
-  const pitch=[0,25,-14,39,12][slot]+(chest?75:0);
-  let phase=0,noise=0,seed=21613+slot*741+chest*785;
-  for(let j=0;j<out.length;j++){
-   const t=j/rate,u=t/dur;
-   phase+=tau*(185+pitch+(245+pitch*.12)*Math.exp(-t/.013))/rate;
-   seed=(seed*16807)%2147483647;
-   noise=.62*noise+.38*(seed/1073741823.5-1);
-   const body=(Math.sin(phase)+.21*Math.sin(phase*2))*.24*Math.exp(-t/.0135);
-   const click=(.095*noise+.045*Math.sin(phase*2.53))*Math.exp(-t/.0055);
-   const envelope=Math.min(1,t/.0015)*Math.min(1,(1-u)*9);
-   out[j]=(body+click)*envelope;
-  }
-  return buf
- }))
+ for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1
 }
 function snap(volume,span=.072,pitch=1350){
  if(!audio||muted||!fizz)return;
@@ -1520,40 +1498,9 @@ function snap(volume,span=.072,pitch=1350){
  a.connect(filter);filter.connect(gain);gain.connect(output);a.start(now);a.stop(now+span);
  a.onended=()=>{a.disconnect();filter.disconnect();gain.disconnect()}
 }
-function shotSound(i,special,chest){
- if(special){snap(.17,.14,2600);note(235,110,.15,.16,0,'triangle');return}
- if(!audio||muted||audio.state!=='running'||document.hidden)return;
- const buffer=shotBank[chest?1:0]?.[i];if(!buffer)return;
- const src=audio.createBufferSource(),gain=audio.createGain();
- // Keep individual transients audible; compensate for overlapping active cannons.
- const active=slots.filter(g=>g&&g.ammo>0&&!g.wait).length||1;
- gain.gain.value=1/Math.pow(active,.43);
- src.buffer=buffer;src.connect(gain);gain.connect(output);
- src.onended=()=>{src.disconnect();gain.disconnect()};
- src.start(audio.currentTime)
-}
-function impactSound(live,n){
- const p=360+[0,45,85,22,65,10][n%6];
- note(p,235,.074,live?.072:.126,0,'sine');
- if(!live)note(p*2.15,p*1.42,.062,.035,0,'triangle');
- snap(live?.034:.075,.052,live?1150:1920)
-}
-function sealSound(p){
- note(300+p*220,128,.18,.23,0,'triangle');
- note(620+p*540,950+p*700,.25,.14,.045);
- snap(.14,.19,2600)
-}
-function chargeSound(){
- note(280,1360,.76,.19,0,'triangle');
- note(440,2200,.7,.105,.06);
- for(let i=0;i<5;i++)note(700+i*90,1000+i*100,.095,.08,i*.12)
-}
 function crash(v){
- // Chunky low/midrange pressure, bright crack and short scattered debris.
- snap(v*.57,.46,3400);
- note(205,49,.36,v*.50,0,'triangle');note(325,76,.27,v*.28,0,'sine');
- note(115,55,.48,v*.32,.045);
- for(let i=0;i<5;i++)note(510+i*101,185+i*61,.14,.075*v,i*.048,'triangle')
+ snap(v,.54,4100);note(155,38,.43,v*.54,0,'triangle');note(88,40,.38,v*.45,.07);
+ for(let i=0;i<5;i++)note(610+i*81,130+i*112,.14,.058,i*.053,'triangle')
 }
 function coinSound(duo){
  let root=620*Math.pow(2,[0,2,4,7,9,12][(duo-1)%6]/12);
@@ -1562,9 +1509,9 @@ function coinSound(duo){
 function backing(){
  if(muted||!audio||!playable()||!slots.some(Boolean)||time<beatAt)return;
  const r=[110,130.81,146.83][level],a=[1,1.5,2,1.25,1.5,2,2.5,1.875,1.125,1.5,2.25,1.5,1.33,2,2.66,2][beat%16];
- if(beat%2===0){note(145,70,.12,.045);note(r*a,r*a,.19,.028,.012,'sine')}
- else snap(.014,.06,2100);
- if(beat%4===2||fever)note(r*a*2,r*a*2,.20,.025,0,'sine');
+ if(beat%2===0){note(132,39,.14,.136);note(r*a*.5,r*a*.5,.25,.084,.012,'triangle')}
+ else snap(.021,.085,6700);
+ if(beat%4===2||fever)note(r*a*2,r*a*2,.24,.035,0,'triangle');
  beatAt=time+(fever?.20:.251);beat++
 }
 
