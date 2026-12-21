@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#063477">
 <title>Pop Box • Arcade</title>
-<meta name="game-build" content="juice-20261221">
+<meta name="game-build" content="shot-sync-20261221">
 <link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -411,7 +411,7 @@ const rack=[],mounts=Array.from({length:slotCount},(_,i)=>$('slot'+i));
 let loaded=0,activeAge=0,selection=-1,drag=null,sequence=0;
 let chestLeft=0,chestStart=0,chestPulse=0,kept=0,lastDrop=-10;
 let combo=0,best=0,lastPop=0,wave=0,powerReady=false,armed=false,arcFX=[],assists=0;
-let nextFlash=0,nextSound=0,lastProgress=-1,uiAt=0;
+let nextFlash=0,lastProgress=-1,uiAt=0;
 let volley=0,starNext=0,rocket=null;
 function material(p,n){
  const k=p.k;
@@ -915,7 +915,7 @@ function begin(n,intro=false){
  if(n===0)score=0;
  activeAge=loaded=sequence=combo=best=wave=kept=chestPulse=chestLeft=volley=assists=0;chestStart=1;
  powerReady=n>0;armed=false;rocket=null;uiAt=starNext=0;lastDrop=lastPop=-10;
- nextPair=nextSound=nextFlash=time;beatAt=time;beat=0;lastProgress=selection=-1;sceneAt=time;shake=flash=0;spin=cfg[n].angle;spinRate=1;stuckAt=null;gloryUntil=starAt=0;mark=null;frameAt=hitStamp=-1;
+ nextPair=nextFlash=time;beatAt=time;beat=0;lastProgress=selection=-1;sceneAt=time;shake=flash=0;spin=cfg[n].angle;spinRate=1;stuckAt=null;gloryUntil=starAt=0;mark=null;frameAt=hitStamp=-1;
  for(const key of Object.keys(common))delete common[key];
  model=makeModel(n);model.initial=model.cells.length;prepareTurn(model);
  slots=Array(5).fill(null);rack.length=0;mounts.forEach((_,i)=>clearSlot(i));makeButtons();resize();
@@ -933,7 +933,7 @@ function initAudio(){
  if(muted)return;
  try{
   if(!audio){
-   audio=new (window.AudioContext||window.webkitAudioContext)();output=audio.createGain();output.gain.value=.68;initSynth();
+   audio=new (window.AudioContext||window.webkitAudioContext)({latencyHint:"interactive"});output=audio.createGain();output.gain.value=.68;initSynth();
    const limiter=audio.createDynamicsCompressor();
    limiter.threshold.value=-15;limiter.knee.value=18;limiter.ratio.value=5;limiter.attack.value=.003;limiter.release.value=.10;
    output.connect(limiter);limiter.connect(audio.destination)
@@ -1015,11 +1015,12 @@ function fire(gun){
  if(!chest)p.busy=true;
  if(special){rocket=s;spinRate=.23}
  gun.inflight++;gun.focus=p;shots.push(s);
+ // Each emitted tracer owns its sound. Never throttle it with the cosmetic recoil.
+ shotSound(gun.i,special,chest);
  gun.next=Math.max(time-.032,gun.next)+(chest?gun.burstRate:gun.period);
  if(time-gun.kickAt>.215||special){
   gun.kickAt=time;
   if(!lowMotion&&gun.b.animate)gun.b.animate([{transform:'translateY(0)'},{transform:'translateY(5%) scaleY(.94)'},{transform:'none'}],{duration:162});
-  if(time>nextSound){shotSound(gun.i,special,chest);nextSound=time+(chest?.096:.108)}
  }
 }
 function flashChain(){
@@ -1482,7 +1483,7 @@ if(!window.CSS?.supports('height: 100dvh')){
  const fit=()=>document.documentElement.style.setProperty('--vh',window.innerHeight+'px');
  if(window.innerHeight)fit();window.addEventListener('resize',fit)
 }
-let fizz,beatAt=0,beat=0;
+let fizz,shotBank=[],beatAt=0,beat=0;
 function reloadSound(j){
  snap(.09,.041,2300);
  note(510+j*17,310,.065,.14,0,'triangle');
@@ -1491,7 +1492,25 @@ function reloadSound(j){
 function initSynth(){
  fizz=audio.createBuffer(1,Math.floor(audio.sampleRate*.62),audio.sampleRate);
  const data=fizz.getChannelData(0);
- for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1
+ for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
+ // Pre-render ten short, soft arcade shots to avoid dozens of live synth nodes
+ // when all five cannons shoot at their native cadence.
+ shotBank=Array.from({length:2},(_,chest)=>Array.from({length:5},(_,slot)=>{
+  const rate=audio.sampleRate,dur=.047,buf=audio.createBuffer(1,Math.ceil(rate*dur),rate),out=buf.getChannelData(0);
+  const pitch=[0,25,-14,39,12][slot]+(chest?75:0);
+  let phase=0,noise=0,seed=21613+slot*741+chest*785;
+  for(let j=0;j<out.length;j++){
+   const t=j/rate,u=t/dur;
+   phase+=tau*(185+pitch+(245+pitch*.12)*Math.exp(-t/.013))/rate;
+   seed=(seed*16807)%2147483647;
+   noise=.62*noise+.38*(seed/1073741823.5-1);
+   const body=(Math.sin(phase)+.21*Math.sin(phase*2))*.24*Math.exp(-t/.0135);
+   const click=(.095*noise+.045*Math.sin(phase*2.53))*Math.exp(-t/.0055);
+   const envelope=Math.min(1,t/.0015)*Math.min(1,(1-u)*9);
+   out[j]=(body+click)*envelope;
+  }
+  return buf
+ }))
 }
 function snap(volume,span=.072,pitch=1350){
  if(!audio||muted||!fizz)return;
@@ -1503,11 +1522,15 @@ function snap(volume,span=.072,pitch=1350){
 }
 function shotSound(i,special,chest){
  if(special){snap(.17,.14,2600);note(235,110,.15,.16,0,'triangle');return}
- // Midrange body for phone speakers, very short soft mechanical click.
- const p=[0,25,-14,39,12][i];
- note((chest?430:355)+p,135+p*.5,.085,.155,0,'triangle');
- note(760+p*2,350,.045,.052);
- snap(.10,.055,1450+p*4)
+ if(!audio||muted||audio.state!=='running'||document.hidden)return;
+ const buffer=shotBank[chest?1:0]?.[i];if(!buffer)return;
+ const src=audio.createBufferSource(),gain=audio.createGain();
+ // Keep individual transients audible; compensate for overlapping active cannons.
+ const active=slots.filter(g=>g&&g.ammo>0&&!g.wait).length||1;
+ gain.gain.value=1/Math.pow(active,.43);
+ src.buffer=buffer;src.connect(gain);gain.connect(output);
+ src.onended=()=>{src.disconnect();gain.disconnect()};
+ src.start(audio.currentTime)
 }
 function impactSound(live,n){
  const p=360+[0,45,85,22,65,10][n%6];
