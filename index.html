@@ -15,7 +15,7 @@ button:focus-visible{outline:3px solid white;outline-offset:3px}
 #app{width:min(100vw,66.66667vh);width:min(100vw,66.66667dvh);height:min(100vh,240vw);height:min(100dvh,240vw);position:relative;isolation:isolate;overflow:hidden;box-shadow:0 0 80px #001538aa;container-type:size}
 #world,#fx{width:100%;height:100%;position:absolute;inset:0}
 #fx{pointer-events:none;z-index:5}
-#world{touch-action:none}
+#world{touch-action:none;cursor:grab}#world:active{cursor:grabbing}
 #hud{position:absolute;top:max(env(safe-area-inset-top),2.7cqh);left:4%;width:92%;height:12cqh;pointer-events:none;z-index:2}
 #sound,#score,.badge,.hint{background:linear-gradient(#1b4f9b,#0d326f);border:2px solid #eefaff;box-shadow:0 3px 0 #152e69a8,inset 0 2px 1px #fff3}
 #sound{position:absolute;left:0;top:0;width:11cqw;height:11cqw;border-radius:50%;display:grid;place-items:center;pointer-events:auto}
@@ -107,7 +107,7 @@ button:focus-visible{outline:3px solid white;outline-offset:3px}
 .slot.rest:after{z-index:3;right:-4%;font-size:min(4cqw,2.5cqh)}
 #guns{width:95%;gap:2.6cqw;align-items:center;height:min(23cqw,11.9cqh);padding:0 3cqw 1.5cqw;touch-action:none}
 #guns:before{height:76%;border-color:#c6efff;background:linear-gradient(#1c75de,#2359b7 10%,#162f71 55%,#091a48);box-shadow:inset 0 1.3cqw #ffffff30,0 .9cqw #071f52,0 1.5cqw .4cqw #010e4044}
-.pack{width:min(19cqw,9.5cqh);height:min(22cqw,11.3cqh);min-width:44px;display:flex;align-items:flex-end;justify-content:center;position:relative;touch-action:none;transform-origin:50% 85%;cursor:grab}
+.pack{width:min(19cqw,9.5cqh);height:min(22cqw,11.3cqh);min-width:44px;display:flex;align-items:flex-end;justify-content:center;position:relative;touch-action:none;transform-origin:50% 85%;cursor:pointer}
 .pack>svg{display:block;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 .8cqw .4cqw #01062477);pointer-events:none}
 .pack strong{position:absolute;bottom:3.4%;color:white;display:flex;align-items:center;justify-content:center;gap:.65cqw;font-size:min(4.5cqw,2.35cqh);text-shadow:0 .4cqw #0007;letter-spacing:-.04em;line-height:1.14;pointer-events:none}
 .pack strong svg{width:3cqw;height:3cqw}
@@ -704,13 +704,13 @@ function packArt(k,n,id){
 function powerArt(superior){
  return '<svg viewBox="0 0 84 78" aria-hidden="true"><g stroke="#45173b" stroke-width="2.8"><path d="M39 29Q33 5 60 13" fill="none" stroke="#52213e" stroke-width="6"/><rect x="26" y="17" width="25" height="17" fill="#ffc228" rx="5"/><circle cx="36" cy="48" r="27" fill="'+(superior?'#653cff':'#192551')+'" stroke="#fff4be"/><path d="M16 43Q19 31 31 30" fill="none" stroke="#9bc3f9" stroke-width="5" stroke-linecap="round"/><path d="M60 0L64 10 77 6 68 16 77 25 63 22 56 33 56 21 43 19 54 13Z" fill="#fff018" stroke="#ff8b00"/><path d="M38 29L24 51H36L32 68L51 43H40L45 29Z" fill="#ffda12" stroke="#ff7218" stroke-width="1.6"/></g></svg>'
 }
-function haptic(length){if(!lowMotion&&navigator.vibrate)try{navigator.vibrate(length)}catch{}}
+let lastHaptic=-Infinity;
+function haptic(length){if(lowMotion||document.hidden||typeof navigator.vibrate!=='function')return;const now=performance.now();if(now-lastHaptic<110&&length<30)return;try{if(navigator.vibrate(Math.min(length,45)))lastHaptic=now}catch{}}
 function makeButtons(){
  const row=$('guns');row.replaceChildren();buttons=[];
  for(let j=0;j<4;j++){
   const b=document.createElement('button');b.className='pack';b.type='button';
-  b.addEventListener('pointerdown',e=>grab(e,j));
-  b.addEventListener('click',e=>{if(!e.detail&&time>skipClick)select(j)});
+  b.addEventListener('click',()=>select(j));
   b.addEventListener('contextmenu',e=>e.preventDefault());
   buttons.push(b);row.appendChild(b);
  }
@@ -748,7 +748,8 @@ function supplyColor(j){
 let skipClick=-1;
 function select(j){
  if(!playable()||!rack[j]?.k||buttons[j].disabled)return;
- selection=selection===j?-1:j;highlight(-1);hintUI()
+ const i=slots.findIndex(g=>!g);
+ if(i>=0){initAudio();deploy(j,i)}
 }
 function playable(){return state==='play'&&mode==='shell'}
 function highlight(to){
@@ -796,11 +797,31 @@ function drop(e){
  moveDrag(e);const {j,to,moved}=drag;skipClick=time+.18;cancelDrag();
  if(to>=0)deploy(j,to);else if(!moved)select(j);else hintUI()
 }
-window.addEventListener('pointermove',moveDrag);
-window.addEventListener('pointerup',drop);
-window.addEventListener('pointercancel',e=>{if(drag?.id===e.pointerId){cancelDrag();hintUI()}});
-window.addEventListener('blur',cancelDrag);
-mounts.forEach((el,i)=>{el.onclick=()=>{if(selection!==-1)deploy(selection,i)}});
+// Rotate the target with a horizontal swipe, independent of the ammo rack.
+let turnPointer=null,spinPauseUntil=0;
+function stopTurning(e){
+ if(!turnPointer||(e&&e.pointerId!==turnPointer.id))return;
+ const id=turnPointer.id;turnPointer=null;spinPauseUntil=time+1.25;
+ try{if(world.hasPointerCapture(id))world.releasePointerCapture(id)}catch{}
+}
+world.addEventListener('pointerdown',e=>{
+ if(!playable()||turnPointer||!e.isPrimary||e.button!==0)return;
+ turnPointer={id:e.pointerId,x:e.clientX};
+ try{world.setPointerCapture(e.pointerId)}catch{}
+ e.preventDefault();
+});
+world.addEventListener('pointermove',e=>{
+ if(!turnPointer||turnPointer.id!==e.pointerId||!playable())return;
+ const dx=e.clientX-turnPointer.x;turnPointer.x=e.clientX;
+ if(dx===0)return;
+ const width=Math.max(1,world.getBoundingClientRect().width);
+ spin=((spin-dx/width*tau*1.25)%tau+tau)%tau;
+ dirty=true;
+});
+world.addEventListener('pointerup',stopTurning);
+world.addEventListener('pointercancel',stopTurning);
+world.addEventListener('lostpointercapture',stopTurning);
+window.addEventListener('blur',()=>{cancelDrag();stopTurning()});
 window.addEventListener('keydown',e=>{
  if(e.repeat)return;
  if(e.key==='Escape'){cancelDrag();selection=-1;highlight(-1);hintUI()}
@@ -837,7 +858,7 @@ function deploy(j,i){
  const gun={i,k,ammo,capacity:ammo,inflight:0,period,next:time+.18,kickAt:-5,since:time,wait:false,focus:null,repaintAt:time,hold:0};
  slots[i]=gun;mountGun(gun);pairUp(gun);kept+=2;loaded++;
  rack[j]={ready:time+.32,k:null};buttons[j].disabled=true;buttons[j].className='pack pending';
- highlight(-1);haptic(12);note(215,840,.135,.18);note(620,1140,.12,.08,.05);
+ highlight(-1);haptic(12);note(320,640,.095,.11);note(620,920,.09,.05,.04);
  if(loaded===1)announce(t('BAŞLA!','GO!'));hintUI();return true
 }
 function progress(){
@@ -863,12 +884,11 @@ function hintUI(){
  let label;
  if(mode==='chest'||state==='reveal')label=t('Kilidi kır!','Break the lock!');
  else if(armed&&active.length)label=t('Sıradaki atış hazır!','Next shot charged!');
- else if(selection>=0||drag)label=t('Boş yuvaya bırak','Drop in a free slot');
- else if(!active.length)label=t('Mermiyi yuvaya sürükle','Drag ammo to a slot');
- else if(waiting===active.length)label=t('Renk öne geliyor','Turning into view');
+ else if(!active.length)label=t('Mermiye dokun','Tap ammo');
+ else if(waiting===active.length)label=t('Şekli çevirebilirsin','Swipe to rotate');
  else if(fever)label=t('YILDIZ YAĞMURU','STARFALL');
- else if(active.length<5)label=loaded<6?t('Boş yuvaya sürükle','Drag to a free slot'):t('Boş yuva var','Slot available');
- else label=t('Tam güç!','Full power!');
+ else if(active.length<5)label=loaded<6?t('Mermiye dokun','Tap ammo'):t('Boş yuva var','Slot available');
+ else label=t('Kaydır ve çevir','Swipe to rotate');
  if(hint.textContent!==label){hint.textContent=label;if(hint.clientWidth)fitLabels()}
 }
 function setWait(gun,on){
@@ -886,7 +906,7 @@ function chooseMark(){
  starAt=time+2.6
 }
 function begin(n,intro=false){
- cancelDrag();level=n;mode='shell';state=intro?'intro':'play';step=starHits=0;fever=false;shots=[];pieces=[];pops=[];rings=[];arcFX=[];
+ cancelDrag();stopTurning();spinPauseUntil=0;level=n;mode='shell';state=intro?'intro':'play';step=starHits=0;fever=false;shots=[];pieces=[];pops=[];rings=[];arcFX=[];
  if(n===0)score=0;
  activeAge=loaded=sequence=combo=best=wave=kept=chestPulse=chestLeft=volley=assists=0;chestStart=1;
  powerReady=n>0;armed=false;rocket=null;uiAt=starNext=0;lastDrop=lastPop=-10;
@@ -991,7 +1011,7 @@ function fire(gun){
  if(time-gun.kickAt>.215||special){
   gun.kickAt=time;
   if(!lowMotion&&gun.b.animate)gun.b.animate([{transform:'translateY(0)'},{transform:'translateY(5%) scaleY(.94)'},{transform:'none'}],{duration:162});
-  if(time>nextSound){note(219+gun.i*20,53,.082,.077,0,'triangle');nextSound=time+.085}
+  if(time>nextSound){note(260+gun.i*12,115,.055,.025,0,'sine');nextSound=time+.24}
  }
 }
 function flashChain(){
@@ -1022,7 +1042,7 @@ function boom(x,y,power=1,color='#fff28d'){
  shake=lowMotion?0:Math.max(shake,3.5*power);
  flash=lowMotion?0:Math.max(flash,.085*power);
  rings.push({x,y,at:time,power,color});
- note(158,31,.25,.21*power,0,'triangle')
+ note(158,45,.19,.12*power,0,'triangle')
 }
 function debris(x,y,n,colors,loot=false){
  for(let i=0;i<(lowMotion?n*.28:n);i++){
@@ -1120,8 +1140,8 @@ function resolve(s){
   if(time>=nextFlash&&!p.live){nextFlash=time+.63;boom(x,y,.4,shade(ink[s.k],.56))}
   if(!p.live||s.special)debris(x,y,s.fever?4:2,s.fever?'RMGYP':s.k+s.k+'w');
   else if(step%3===1)debris(x,y,1,s.k);
-  if(time-hitStamp>.079){
-   hitStamp=time;note(430+(step%7)*42,290,.075,.078,0,'triangle');snap(.047)
+  if(time-hitStamp>.17){
+   hitStamp=time;note(420+(step%7)*22,300,.052,.033,0,'sine');snap(.022,.048,1050)
   }
  }else{
   chestLeft-=s.cost;chestPulse=1;
@@ -1133,7 +1153,7 @@ function resolve(s){
  if(!gun.ammo&&!gun.inflight){if(!s.isChest){debris(s.origin[0],s.origin[1],6,s.k+"w");note(592,312,.125,.1)}clearSlot(gun.i);lastDrop=time;hintUI()}
  progress();
  if(!s.isChest&&model.liveCount===0&&shots.length===0){
-  cancelDrag();selection=-1;state='reveal';sceneAt=time;fever=false;mark=null;armed=false;
+  cancelDrag();stopTurning();selection=-1;state='reveal';sceneAt=time;fever=false;mark=null;armed=false;
   buttons.forEach(b=>b.disabled=true);$('chain').hidden=true;hintUI();boom(200,model.y,1.25);chord(1);return
  }
  if(s.isChest&&!chestLeft){state='opening';sceneAt=time;chord(2);haptic(19)}
@@ -1322,7 +1342,7 @@ function animateFX(dt){
  }
 }
 let last=0,noPaint=false;
-function rotationSpeed(){return tau/[10.1,10.8,11.4][level]*spinRate*(lowMotion?.79:1)}
+function rotationSpeed(){return turnPointer||time<spinPauseUntil?0:tau/[10.1,10.8,11.4][level]*spinRate*(lowMotion?.79:1)}
 function tick(dt,drawDT=dt){
  time+=dt;shake*=Math.exp(-dt*12);flash*=Math.exp(-dt*10);chestPulse*=Math.exp(-dt*13);
  if(playable()){
@@ -1332,7 +1352,7 @@ function tick(dt,drawDT=dt){
   let speed=stalled&&time-stuckAt>.35?(model.liveCount<50?2.85:2.29):1;
   spinRate=mix(spinRate,rocket?.23:speed,clamp(dt*5));
   spin=(spin+rotationSpeed()*dt)%tau;
-  if(time-frameAt>=1/34||(dirty&&time-frameAt>.022))turnModel();
+  if((turnPointer&&dirty)||time-frameAt>=1/34||(dirty&&time-frameAt>.022))turnModel();
   if(fever&&time>gloryUntil){fever=false;hintUI()}
   if(combo&&time-lastPop>5.4){combo=0;flashChain()}
   if(time>uiAt){
@@ -1374,7 +1394,7 @@ function frame(ms){
 }
 document.addEventListener('visibilitychange',()=>{last=0;if(audio&&document.hidden)audio.suspend().catch(()=>{});if(audio&&!document.hidden&&!muted)audio.resume().catch(()=>{})});
 function relayout(){
- cancelDrag();resize();for(const gun of slots)if(gun)gun.origin=null;
+ cancelDrag();stopTurning();resize();for(const gun of slots)if(gun)gun.origin=null;
  for(const s of shots)s.origin=gunPoint(s.gun);
  fitLabels()
 }
@@ -1396,9 +1416,9 @@ if(!window.CSS?.supports('height: 100dvh')){
 }
 let fizz,beatAt=0,beat=0;
 function reloadSound(j){
- snap(.108,.048,4200);
- note(415+j*17,275,.05,.123,0,'triangle');
- note(945+j*52,1210+j*52,.09,.135,.049,'sine')
+ snap(.045,.038,2200);
+ note(415+j*17,300,.045,.065,0,'sine');
+ note(820+j*35,1040+j*35,.075,.085,.035,'sine')
 }
 function initSynth(){
  fizz=audio.createBuffer(1,Math.floor(audio.sampleRate*.62),audio.sampleRate);
@@ -1424,9 +1444,9 @@ function coinSound(duo){
 function backing(){
  if(muted||!audio||!playable()||!slots.some(Boolean)||time<beatAt)return;
  const r=[110,130.81,146.83][level],a=[1,1.5,2,1.25,1.5,2,2.5,1.875,1.125,1.5,2.25,1.5,1.33,2,2.66,2][beat%16];
- if(beat%2===0){note(132,39,.14,.136);note(r*a*.5,r*a*.5,.25,.084,.012,'triangle')}
- else snap(.021,.085,6700);
- if(beat%4===2||fever)note(r*a*2,r*a*2,.24,.035,0,'triangle');
+ if(beat%2===0){note(132,55,.12,.042);note(r*a*.5,r*a*.5,.22,.032,.012,'sine')}
+ else snap(.008,.06,2400);
+ if(beat%4===2||fever)note(r*a*2,r*a*2,.20,.015,0,'sine');
  beatAt=time+(fever?.20:.251);beat++
 }
 
