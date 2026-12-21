@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#063477">
 <title>Pop Box • Arcade</title>
-<meta name="game-build" content="five-stage-20261221">
+<meta name="game-build" content="visible-aim-20261221">
 <link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -232,7 +232,7 @@ body{box-sizing:border-box;margin:0;padding:var(--t) var(--r) var(--b) var(--l);
 </main>
 <script>
 'use strict';
-// Shared palette. Lower-case details go away with the shell. Upper-case colors are playable.
+// Detail materials are shaded variants of the matching ammunition color.
 const $=id=>document.getElementById(id), W=400, pi=Math.PI, tau=2*pi;
 const world=$('world'), g=world.getContext('2d'), fx=$('fx'),f=fx.getContext('2d');
 const en=new URLSearchParams(location.search).get('lang')==='en', t=(tr,eng)=>en?eng:tr;
@@ -408,7 +408,6 @@ function geometry(kind) {
    for(let z=-2;z<=2;z++){
     if(Math.abs(z)===2&&((u*u+v*v-1)**3-u*u*v*v*v)>-.05&&Math.abs(x)>4)continue;
     let k=(y>=4&&y<=5)?'Y':'M';
-    if(Math.abs(z)===2&&y>=7&&y<=9&&x>=-4&&x<=-2)k='w';
     put(x,y,z,k)
    }
   }
@@ -429,7 +428,6 @@ function geometry(kind) {
   for(let j=0;j<8;j++){
    const a=j*tau/8;put(7*Math.cos(a),2,7*Math.sin(a),'Y');put(6*Math.cos(a),3,6*Math.sin(a),'Y')
   }
-  for(let x=-2;x<=0;x++)for(let z=-2;z<=0;z++)put(x,6,z,'w');
   put(0,8,0,'Y')
  }
  if(kind===3){
@@ -462,41 +460,52 @@ function smallChest(){
 const flight=.143,slotCount=5;
 const rack=[],mounts=Array.from({length:slotCount},(_,i)=>$('slot'+i));
 let loaded=0,activeAge=0,selection=-1,drag=null,sequence=0,coachUntil=0;
-let chestLeft=0,chestStart=0,chestPulse=0,kept=0,lastDrop=-10;
+let chestLeft=0,chestStart=0,chestPulse=0,kept=0;
 let combo=0,best=0,lastPop=0,wave=0,powerReady=false,armed=false,arcFX=[],assists=0;
 let nextFlash=0,nextSound=0,lastProgress=-1,uiAt=0;
 let volley=0,starNext=0,rocket=null;
 function material(p,n){
  const k=p.k,spec=specFor(n);
  if(spec.palette.includes(k))return k;
- if(n===4)return k==='w'?'M':'Y';
- if(n===5)return k==='w'?'C':'P';
+ if(n===4||n===5)throw Error('Unexpected starter material '+k);
  if(n===0)return k==='l'?'Y':k==='n'||k==='i'?'B':'W';
  if(n===1)return k==='v'||k==='i'?'B':k==='o'?'Y':'W';
  return k==='v'?'P':k==='n'||k==='k'?'C':k==='o'||k==='l'?'Y':'C'
 }
 let nextPair=0;
-let spin=0,spinRate=1,stuckAt=null,frameAt=-1,dirty=true,starAt=0,gloryUntil=0,hitStamp=-1;
+let spin=0,spinRate=1,frameAt=-1,dirty=true,starAt=0,gloryUntil=0,hitStamp=-1;
 const keyOf=(x,y,z)=>x*10000+y*100+z;
 const common={};
-function axisRay(angle,tilt){
- // Relative cell addresses crossed by a ray from a cube centre to the eye.
- // Projection is orthographic so the same ordered offsets apply to every cube.
- const dx=Math.sin(angle)*Math.cos(tilt),dy=Math.sin(tilt),dz=Math.cos(angle)*Math.cos(tilt);
- const sx=dx>0?10000:-10000,sy=100,sz=dz>0?1:-1;
- const tx=1/Math.abs(dx),ty=1/dy,tz=1/Math.abs(dz);
- let a=tx*.5,b=ty*.5,c=tz*.5,o=0,r=[];
- while(Math.min(a,b,c)<55){
-  if(a<b&&a<c){a+=tx;o+=sx}else if(b<c){b+=ty;o+=sy}else{c+=tz;o+=sz}
-  r.push(o)
+// Orthographic visibility in screen space. Cover the projected voxels front to
+// back, retaining the nearest uncovered sample to each centre as the aim point.
+// A partially exposed edge is enough, even on the far side of the pivot.
+function visibleFaces(m,sa,ca,ct,st){
+ const N=8,side=m.maskSide,mask=m.mask,mid=side/2;
+ mask.fill(0);
+ // Fold the rotation into one quadrant. Intersect the projected cube with
+ // horizontal scanlines, accounting for both the top and the side faces.
+ const a=Math.max(1e-10,sa),b=Math.max(1e-10,ca);
+ const half=(a+b)*.5,extent=(ct*.5+st*half)*N;
+ for(let i=m.faces.length-1;i>=0;i--){
+  const p=m.faces[i],cx=mid+p.u*N,cy=mid+p.v*N;
+  let best=Infinity,dx=0,dy=0,area=0;
+  for(let y=Math.ceil(cy-extent);y<cy+extent;y++){
+   const v=(y-cy)/N,lo=(v-.5*ct)/st,hi=(v+.5*ct)/st;
+   const left=Math.max(-half,(-.5-a*hi)/b,(-.5+b*lo)/a);
+   const right=Math.min(half,(.5-a*lo)/b,(.5+b*hi)/a);
+   const end=cx+right*N,row=y*side;
+   for(let x=Math.ceil(cx+left*N);x<end;x++){
+    if(mask[row+x])continue;
+    mask[row+x]=1;area++;
+    const d=(x-cx)**2+(y-cy)**2;
+    if(d<best){best=d;dx=x-cx;dy=y-cy}
+   }
+  }
+  if(!area)continue;
+  p.visible=true;p.area=area;
+  p.aimX=p.sx+dx*m.scale/N;p.aimY=p.sy+dy*m.scale/N;
+  m.byColor[p.hue].push(p);m.surface.push(p)
  }
- return {dx,dz,r,cone:.27*Math.cos(tilt)}
-}
-function clearRay(m,p,ray){
- if(!p.live||p.x*ray.dx+(p.z-m.pivotZ)*ray.dz<(p.radius??Math.hypot(p.x,p.z-m.pivotZ))*ray.cone-.001)return false;
- const cells=m.grid,key=p.key;
- for(const d of ray.r)if(cells[key+d])return false;
- return true
 }
 function prepareTurn(m){
  m.grid=new Uint8Array(660000);m.groups={};m.pivotZ=({0:1,1:0,2:1,4:0,5:0})[m.kind];
@@ -517,13 +526,15 @@ function prepareTurn(m){
   p.hp=amount-poolTotal;poolTotal=amount;p.startHP=p.hp
  }
  m.totalHP=m.remaining=poolTotal;
- m.eye=axisRay(m.angle,m.tilt);m.faces=[];m.surface=[];m.byColor={};m.trim=[];
+ m.maskSide=2*Math.ceil((Math.max(m.ww,m.hh)+4)*4);
+ m.mask=new Uint8Array(m.maskSide*m.maskSide);
+ m.faces=[];m.surface=[];m.byColor={};
 }
 function expose(m){
  const sa=Math.sin(m.angle),ca=Math.cos(m.angle),ct=Math.cos(m.tilt),st=Math.sin(m.tilt);
  const X=sa>0?10000:-10000,Z=ca>0?1:-1,grid=m.grid;
- const eye=m.eye=axisRay(m.angle,m.tilt);
- m.faces.length=0;m.surface.length=0;m.trim.length=0;
+
+ m.faces.length=0;m.surface.length=0;
  for(const k of specFor(m.kind).palette)m.byColor[k]=[];
  for(const p of m.cells){
   if(!p.live)continue;
@@ -535,17 +546,16 @@ function expose(m){
   p.sx=200+p.u*m.scale;p.sy=m.y+p.v*m.scale;
   p.shadow=Math.min(2,grid[u+100+X]+grid[u+100+Z]+grid[u+100]);
   m.faces.push(p);
-  if(z<-.001||!clearRay(m,p,eye))continue;
-  p.visible=true;
-  if(m.groups[p.hue]){m.byColor[p.hue].push(p);m.surface.push(p)}else m.trim.push(p)
  }
  m.faces.sort((p,q)=>p.depth-q.depth);
+ const angle=(m.angle%(pi*.5)+pi*.5)%(pi*.5);
+ visibleFaces(m,Math.sin(angle),Math.cos(angle),ct,st);
 }
 // One texture atlas per angle avoids switching among hundreds of canvases per frame.
 function atlas(m,idx){
  const palette=[...new Set(m.cells.map(p=>p.k))];
  const ctx=layer(palette.length*44,3*44);
- const view={angle:idx*pi/60,tilt:m.tilt,cache:new Map(),sheet:ctx};
+ const view={kind:m.kind,angle:idx*pi/60,tilt:m.tilt,cache:new Map(),sheet:ctx};
  const positions={};
  for(const [i,k] of palette.entries()){
   positions[k]=i*44+1;
@@ -591,7 +601,10 @@ function tile(model,k,shadow,ox,oy){
  if(model.sheet){z.save();z.translate(ox,oy);z.scale(7/12,7/12)}
  const pt=(x,y,h)=>[36+s*(x*Math.cos(a)-h*Math.sin(a)),36+s*((x*Math.sin(a)+h*Math.cos(a))*Math.sin(b)-y*Math.cos(b))];
  let A=pt(-1,1,-1),B=pt(1,1,-1),C=pt(1,1,1),D=pt(-1,1,1),E=pt(-1,-1,1),F=pt(1,-1,1),I=pt(1,-1,-1);
- let color=shade(ink[k],-shadow*.105);z.lineJoin='round';z.lineCap='round';
+ // Use the gameplay hue as the base even for details such as windows and trim.
+ const hue=model.sheet?material({k},model.kind):k;
+ const tone=k===hue?0:({w:.20,s:.07,n:-.29,k:-.36,v:-.22,o:-.12,i:.16,l:.18})[k]??0;
+ let color=shade(shade(ink[hue],tone),-shadow*.105);z.lineJoin='round';z.lineCap='round';
  function face(a,b,c,d,light,dark){
   path(z,[...a,...b,...c,...d],grad(z,Math.min(a[1],b[1]),Math.max(c[1],d[1]),shade(color,light),shade(color,dark)),shade(color,dark-.085),.94)
  }
@@ -952,7 +965,7 @@ function deploy(j,i){
  }
  // Keep the number printed on the pack. Adjust cadence by a few percent instead.
  period*=clamp(chosen/count,.88,1.13);
- const gun={i,k,ammo,capacity:ammo,inflight:0,period,next:time+.18,kickAt:-5,since:time,wait:false,focus:null,repaintAt:time,hold:0};
+ const gun={i,k,ammo,capacity:ammo,inflight:0,period,next:time+.18,kickAt:-5,since:time,lastHit:time,wait:false,focus:null,repaintAt:time,hold:0};
  slots[i]=gun;mountGun(gun);pairUp(gun);kept+=2;loaded++;
  rack[j]={ready:time+.32,k:null};buttons[j].disabled=true;buttons[j].className='pack pending';
  highlight(-1);haptic(12);note(215,840,.135,.18);note(620,1140,.12,.08,.05);
@@ -1002,7 +1015,7 @@ function chooseMark(){
  let value=-Infinity;mark=null;
  for(const p of model.surface){
   if(!p.live||p.busy)continue;
-  let v=p.depth-.016*Math.abs(p.sx-200)-.014*Math.abs(p.sy-model.y)+(slots.some(g=>g?.k===p.hue)?10:0)+((p.key*31+step*13)%101)/32;
+  let v=Math.min(36,p.area)*.5+p.depth-.016*Math.abs(p.sx-200)-.014*Math.abs(p.sy-model.y)+(slots.some(g=>g?.k===p.hue)?10:0)+((p.key*31+step*13)%101)/32;
   if(v>value){value=v;mark=p}
  }
  starAt=time+2.6
@@ -1011,8 +1024,8 @@ function begin(n,intro=false){
  cancelDrag();stopTurning();spinPauseUntil=0;level=n;mode='shell';state=intro?'intro':'play';step=starHits=0;fever=false;shots=[];pieces=[];pops=[];rings=[];arcFX=[];
  if(n===0)score=0;
  activeAge=loaded=sequence=combo=best=wave=kept=chestPulse=chestLeft=volley=assists=coachUntil=0;chestStart=1;
- powerReady=n>0;armed=false;rocket=null;uiAt=starNext=0;lastDrop=lastPop=-10;
- nextPair=nextFlash=nextSound=time;beatAt=time;beat=0;lastProgress=selection=-1;sceneAt=time;shake=flash=0;spin=cfg[n].angle;spinRate=1;stuckAt=null;gloryUntil=starAt=0;mark=null;frameAt=hitStamp=-1;
+ powerReady=n>0;armed=false;rocket=null;uiAt=starNext=0;lastPop=-10;
+ nextPair=nextFlash=nextSound=time;beatAt=time;beat=0;lastProgress=selection=-1;sceneAt=time;shake=flash=0;spin=cfg[n].angle;spinRate=1;gloryUntil=starAt=0;mark=null;frameAt=hitStamp=-1;
  for(const key of Object.keys(common))delete common[key];
  model=makeModel(cfg[n].kind);model.initial=model.cells.length;prepareTurn(model);
  slots=Array(5).fill(null);rack.length=0;mounts.forEach((_,i)=>clearSlot(i));makeButtons();resize();
@@ -1062,14 +1075,14 @@ function gunPoint(gun){
  return [(r.left+r.width*(.5+(2-gun.i)*.041)-a.left)*400/a.width,(r.top-a.top+r.height*.09)*400/a.width]
 }
 function target(gun){
- const m=model,next=axisRay(m.angle+flight*rotationSpeed(),m.tilt);
+ const m=model;
  let choice=null,score=-1e9;
  const last=gun.focus;
  for(const p of m.byColor[gun.k]){
   if(!p.live||p.busy||!p.visible)continue;
-  let v=p.depth*.55+p.y*.22+p.radius*.26-(Math.abs(p.sx-(76+gun.i*62))*.033)+(p===mark?50:0)+(p.hp<p.startHP?7:0);
+  let v=Math.min(p.area,36)*.36+p.depth*.55+p.y*.22+p.radius*.26-(Math.abs(p.sx-(76+gun.i*62))*.033)+(p===mark?50:0)+(p.hp<p.startHP?7:0);
   if(last)v-=.036*((p.x-last.x)**2+(p.y-last.y)**2+(p.z-last.z)**2);
-  if(v>score&&clearRay(m,p,next)){score=v;choice=p}
+  if(v>score){score=v;choice=p}
  }
  return choice
 }
@@ -1082,23 +1095,22 @@ function prism(gun){
   if(n>value){value=n;next=k}
  }
  if(!next)return false;
- gun.k=next;gun.focus=null;gun.since=gun.repaintAt=time;mountGun(gun,false);
+ gun.k=next;gun.focus=null;gun.lastHit=gun.since=gun.repaintAt=time;mountGun(gun,false);
  const [x,y]=gun.origin??=gunPoint(gun);debris(x,y,5,next+'wh');return true
 }
 function fire(gun){
  const chest=mode==='chest';
  if(state!=='play'||!gun.ammo||gun.ammo<=gun.inflight)return;
- if(!chest&&gun.ammo-gun.inflight===1){
-  const other=slots.some(o=>o&&o!==gun&&o.ammo===o.inflight&&o.inflight);
-  if(time-lastDrop<1.15||other){gun.next=time+.08;return}
- }
  let p=chest?model.lock:target(gun);
- if(!p&&!gun.inflight){
-  if(!model.groups[gun.k].count||gun.wait&&time-gun.since>tau/rotationSpeed()+.24||model.liveCount<35&&gun.wait&&time-gun.since>.48){
+ if(!p&&!gun.inflight&&!model.byColor[gun.k].some(q=>q.live&&q.visible)){
+  // When every loaded color is buried, let one launcher switch to a
+  // visible color. Brief glimpses that close before impact do not reset the timer.
+  const blocked=slots.every(g=>!g||(!g.inflight&&!model.byColor[g.k].some(q=>q.live&&q.visible)));
+  if(!model.groups[gun.k].count||time-gun.lastHit>(blocked?1.05:cfg[level].spin+.24)){
    if(prism(gun))p=target(gun)
   }
  }
- if(!p){if(!gun.inflight)setWait(gun,true);gun.next=time+.054;return}
+ if(!p){if(!gun.inflight)setWait(gun,!model.byColor[gun.k].some(q=>q.live&&q.visible));gun.next=time+.025;return}
  setWait(gun,false);
  const special=armed&&!chest?level:0;
  if(special){armed=false;hintUI();note(170,830,.42,.22)}
@@ -1216,7 +1228,7 @@ function erode(s){
  if(amount){
   const near=[];
   for(let q of m.surface){
-   if(q===p||!q.live||q.busy)continue;
+   if(q===p||!q.live||q.busy||q.hue!==s.k||!q.visible)continue;
    q.dist=(p.x-q.x)**2+(p.y-q.y)**2+(p.z-q.z)**2;
    if(q.dist<=52||activeAge>cfg[level].assist+2)near.push(q)
   }
@@ -1232,15 +1244,15 @@ function resolve(s){
  if(s.special)rocket=null;
  if(!s.isChest){
   p.busy=false;
-  if(!p.live||p.hue!==gun.k||!clearRay(model,p,model.eye)){
-   if(s.special)armed=true;
+  if(!p.live||p.hue!==s.k||!p.visible){
+   if(s.special){armed=true;hintUI()}
    return
   }
  }
  gun.ammo-=s.cost;readAmmo(gun);
- const [x,y]=s.isChest?lockPoint():[p.sx,p.sy];
+ const [x,y]=s.isChest?lockPoint():[p.aimX,p.aimY];
  if(!s.isChest){
-  erode(s);pairHit(gun,p);step++;
+  gun.lastHit=time;erode(s);pairHit(gun,p);step++;
   if(step===1){boom(x,y,1.4);debris(x,y,25,s.k+'hw');chord(0)}
   starHit(s,x,y);
   if(time>=nextFlash&&!p.live){nextFlash=time+.54;boom(x,y,.46,shade(ink[s.k],.56));debris(x,y,5,s.k+'w')}
@@ -1256,7 +1268,7 @@ function resolve(s){
   if(Math.floor(phase*5)>wave){wave=Math.floor(phase*5);boom(x,y,.85);haptic(14);crash(.2)}
  }
  rings.push({x,y,at:time,power:s.isChest?.34:.16,color:shade(ink[s.k],.55)});
- if(!gun.ammo&&!gun.inflight){if(!s.isChest){debris(s.origin[0],s.origin[1],6,s.k+"w");note(592,312,.125,.1)}clearSlot(gun.i);lastDrop=time;hintUI()}
+ if(!gun.ammo&&!gun.inflight){if(!s.isChest){debris(s.origin[0],s.origin[1],6,s.k+"w");note(592,312,.125,.1)}clearSlot(gun.i);hintUI()}
  progress();
  if(!s.isChest&&model.liveCount===0&&shots.length===0){
   cancelDrag();stopTurning();selection=-1;state='reveal';sceneAt=time;fever=false;mark=null;armed=false;
@@ -1560,7 +1572,7 @@ function paintWorld(){
    drawLock(c,m)
   }
   if(mark&&nameOf[mark.hue]&&state==='play'&&!chest&&mark.visible&&mark.live&&!mark.busy){
-   let x=mark.sx-200,y=mark.sy-m.y,r=15+Math.sin(time*5);
+   let x=mark.aimX-200,y=mark.aimY-m.y,r=15+Math.sin(time*5);
    glow(c,x,y,33,'#fffca8ba');disk(c,x,y+2,r+1,r+1,'#172457');
    disk(c,x,y,r,r,ink[mark.hue],'#fff',2.7);star(c,x,y+1,r*.74,'#aa4a12',5,.46);star(c,x,y-.5,r*.74,'#fff36c',5,.46)
   }
@@ -1608,11 +1620,9 @@ function rotationSpeed(){return turnPointer||time<spinPauseUntil?0:tau/cfg[level
 function tick(dt,drawDT=dt){
  time+=dt;shake*=Math.exp(-dt*12);flash*=Math.exp(-dt*10);chestPulse*=Math.exp(-dt*13);
  if(playable()){
-  const active=slots.filter(Boolean),stalled=active.length>0&&active.every(g=>g.wait&&!g.inflight);
+  const active=slots.filter(Boolean);
   if(active.length)activeAge+=dt;
-  if(stalled)stuckAt??=time;else stuckAt=null;
-  let speed=stalled&&time-stuckAt>.35?(model.liveCount<50?2.85:2.29):1;
-  spinRate=mix(spinRate,rocket?.23:speed,clamp(dt*5));
+  spinRate=mix(spinRate,rocket?.23:1,clamp(dt*5));
   spin=(spin+rotationSpeed()*dt)%tau;
   if((turnPointer&&dirty)||time-frameAt>=1/34||(dirty&&time-frameAt>.022))turnModel();
   if(fever&&time>gloryUntil){fever=false;hintUI()}
@@ -1827,7 +1837,7 @@ function orb(c,x,y,r,storm){
 }
 function paintShot(s){
  const a=clamp((time-s.at)/s.duration),[x0,y0]=s.origin;
- const [tx,ty]=s.isChest?lockPoint():[s.p.sx,s.p.sy],dx=tx-x0,dy=ty-y0;
+ const [tx,ty]=s.isChest?lockPoint():[s.p.aimX,s.p.aimY],dx=tx-x0,dy=ty-y0;
  const x=x0+dx*a,y=y0+dy*a;
  if(s.special){
   const cy=y-56*Math.sin(pi*a),color=['','#ffc44c','#5ce9ff','#ec9eff','#ff8234'][s.special];
@@ -1840,7 +1850,7 @@ function paintShot(s){
  }
  const len=Math.min(s.fever?97:79,Math.hypot(dx,dy)*a);
  if(len<1)return;
- const color=s.fever?ink['RMYGBCP'[Math.floor(s.at*19)%7]]:ink[s.k];
+ const color=ink[s.k];
  f.save();f.translate(x,y);f.rotate(Math.atan2(dy,dx));
  const plume=f.createLinearGradient(-len,0,0,0);plume.addColorStop(0,color+'00');plume.addColorStop(.72,color+'d5');plume.addColorStop(1,'#fff');
  path(f,[-len,0,-len*.24,-3.4,0,-5.1,0,5.1,-len*.24,3.4],plume);path(f,[-len*.78,0,0,-1.65,0,1.65],'#ffffffb0');
